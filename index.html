@@ -1,0 +1,1620 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TruthLens – Real-Time Conversation Risk Analyzer</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Syne:wght@400;600;700;800&family=Space+Grotesk:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0c10;
+    --surface: #111318;
+    --surface2: #181c24;
+    --border: #1e2330;
+    --border-bright: #2a3040;
+    --text: #e8ecf4;
+    --text-muted: #6b7592;
+    --text-dim: #3d4560;
+    --accent: #4af0c4;
+    --accent-dim: rgba(74,240,196,0.12);
+    --accent-glow: rgba(74,240,196,0.25);
+    --warn-low: #4af0c4;
+    --warn-med: #f0c44a;
+    --warn-high: #f07a4a;
+    --warn-crit: #f04a6b;
+    --warn-low-bg: rgba(74,240,196,0.08);
+    --warn-med-bg: rgba(240,196,74,0.08);
+    --warn-high-bg: rgba(240,122,74,0.08);
+    --warn-crit-bg: rgba(240,74,107,0.08);
+    --radius: 12px;
+    --radius-sm: 7px;
+    --font-head: 'Syne', sans-serif;
+    --font-body: 'Space Grotesk', sans-serif;
+    --font-mono: 'DM Mono', monospace;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 15px;
+    line-height: 1.6;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Noise texture overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
+    pointer-events: none;
+    z-index: 1000;
+    opacity: 0.35;
+  }
+
+  /* ── HEADER ── */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 28px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(10,12,16,0.92);
+    backdrop-filter: blur(20px);
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .logo-icon {
+    width: 36px;
+    height: 36px;
+    background: var(--accent-dim);
+    border: 1.5px solid var(--accent);
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .logo-icon::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at 30% 30%, var(--accent-glow), transparent 70%);
+  }
+
+  .logo-icon svg { width: 18px; height: 18px; color: var(--accent); position: relative; z-index: 1; }
+
+  .logo-text {
+    font-family: var(--font-head);
+    font-size: 19px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+    color: var(--text);
+  }
+
+  .logo-text span { color: var(--accent); }
+
+  .header-badge {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--accent);
+    background: var(--accent-dim);
+    border: 1px solid var(--accent);
+    border-radius: 99px;
+    padding: 3px 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    animation: pulse-badge 3s ease-in-out infinite;
+  }
+
+  @keyframes pulse-badge {
+    0%,100% { opacity: 1; }
+    50% { opacity: 0.6; }
+  }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+    animation: blink 2s ease-in-out infinite;
+  }
+
+  @keyframes blink {
+    0%,100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+
+  .status-text {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    letter-spacing: 0.05em;
+  }
+
+  /* ── MAIN LAYOUT ── */
+  .app-shell {
+    display: grid;
+    grid-template-columns: 1fr 360px;
+    grid-template-rows: 1fr;
+    height: calc(100vh - 65px);
+    gap: 0;
+  }
+
+  /* ── LEFT PANEL ── */
+  .left-panel {
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .conversation-header {
+    padding: 20px 24px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .conversation-header h2 {
+    font-family: var(--font-head);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .mode-toggle {
+    display: flex;
+    gap: 4px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 3px;
+  }
+
+  .mode-btn {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    padding: 4px 10px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    border-radius: 5px;
+    cursor: pointer;
+    transition: all 0.2s;
+    text-transform: uppercase;
+  }
+
+  .mode-btn.active {
+    background: var(--accent);
+    color: #000;
+    font-weight: 500;
+  }
+
+  /* ── CHAT AREA ── */
+  .chat-area {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  .chat-area::-webkit-scrollbar { width: 4px; }
+  .chat-area::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+  .msg-row {
+    display: flex;
+    gap: 10px;
+    animation: fadeIn 0.3s ease;
+  }
+
+  .msg-row.outgoing { flex-direction: row-reverse; }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  .avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 600;
+    font-family: var(--font-head);
+  }
+
+  .avatar.them { background: var(--surface2); border: 1px solid var(--border); color: var(--text-muted); }
+  .avatar.you { background: var(--accent-dim); border: 1px solid var(--accent); color: var(--accent); }
+
+  .bubble-wrap { display: flex; flex-direction: column; gap: 4px; max-width: 72%; }
+  .msg-row.outgoing .bubble-wrap { align-items: flex-end; }
+
+  .bubble {
+    padding: 10px 14px;
+    border-radius: 14px;
+    font-size: 14px;
+    line-height: 1.55;
+    position: relative;
+  }
+
+  .bubble.them {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-top-left-radius: 4px;
+    color: var(--text);
+  }
+
+  .bubble.you {
+    background: var(--surface2);
+    border: 1px solid var(--border-bright);
+    border-top-right-radius: 4px;
+    color: var(--text);
+  }
+
+  .bubble.flagged-low { border-color: var(--warn-low) !important; background: var(--warn-low-bg) !important; }
+  .bubble.flagged-med { border-color: var(--warn-med) !important; background: var(--warn-med-bg) !important; }
+  .bubble.flagged-high { border-color: var(--warn-high) !important; background: var(--warn-high-bg) !important; }
+  .bubble.flagged-crit { border-color: var(--warn-crit) !important; background: var(--warn-crit-bg) !important; }
+
+  .bubble-meta {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--text-dim);
+    letter-spacing: 0.04em;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .risk-tag {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    padding: 1px 6px;
+    border-radius: 99px;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  .risk-tag.low { background: rgba(74,240,196,0.15); color: var(--warn-low); }
+  .risk-tag.med { background: rgba(240,196,74,0.15); color: var(--warn-med); }
+  .risk-tag.high { background: rgba(240,122,74,0.15); color: var(--warn-high); }
+  .risk-tag.crit { background: rgba(240,74,107,0.15); color: var(--warn-crit); }
+
+  .highlight {
+    background: rgba(240,196,74,0.2);
+    border-bottom: 1.5px solid var(--warn-med);
+    border-radius: 2px;
+    padding: 0 1px;
+    cursor: help;
+  }
+
+  .highlight.crit {
+    background: rgba(240,74,107,0.2);
+    border-bottom-color: var(--warn-crit);
+  }
+
+  .highlight.low {
+    background: rgba(74,240,196,0.15);
+    border-bottom-color: var(--warn-low);
+  }
+
+  /* ── INPUT AREA ── */
+  .input-area {
+    border-top: 1px solid var(--border);
+    padding: 16px 20px;
+    background: var(--bg);
+  }
+
+  .input-toolbar {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .toolbar-chip {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: all 0.2s;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .toolbar-chip:hover { border-color: var(--accent); color: var(--accent); }
+  .toolbar-chip.active { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
+
+  .input-row {
+    display: flex;
+    gap: 10px;
+    align-items: flex-end;
+  }
+
+  .input-box {
+    flex: 1;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 14px;
+    resize: none;
+    outline: none;
+    transition: border-color 0.2s;
+    min-height: 48px;
+    max-height: 140px;
+    scrollbar-width: thin;
+  }
+
+  .input-box::placeholder { color: var(--text-dim); }
+  .input-box:focus { border-color: var(--accent); }
+
+  .input-box.risk-low { border-color: var(--warn-low); }
+  .input-box.risk-med { border-color: var(--warn-med); }
+  .input-box.risk-high { border-color: var(--warn-high); }
+  .input-box.risk-crit { border-color: var(--warn-crit); animation: shake 0.4s ease; }
+
+  @keyframes shake {
+    0%,100% { transform: translateX(0); }
+    20% { transform: translateX(-4px); }
+    40% { transform: translateX(4px); }
+    60% { transform: translateX(-3px); }
+    80% { transform: translateX(3px); }
+  }
+
+  .send-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    border: 1.5px solid var(--accent);
+    background: var(--accent-dim);
+    color: var(--accent);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s;
+    flex-shrink: 0;
+  }
+
+  .send-btn:hover { background: var(--accent); color: #000; }
+  .send-btn:active { transform: scale(0.94); }
+  .send-btn.blocked { border-color: var(--warn-crit); background: var(--warn-crit-bg); color: var(--warn-crit); }
+
+  /* Inline risk preview strip */
+  .risk-preview {
+    margin-top: 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    padding: 8px 12px;
+    display: none;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  .risk-preview.visible { display: flex; }
+  .risk-preview-label { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); letter-spacing: 0.05em; text-transform: uppercase; flex-shrink: 0; }
+
+  .risk-chip {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .risk-chip.financial { background: rgba(240,74,107,0.15); color: var(--warn-crit); border: 1px solid rgba(240,74,107,0.3); }
+  .risk-chip.personal { background: rgba(240,122,74,0.15); color: var(--warn-high); border: 1px solid rgba(240,122,74,0.3); }
+  .risk-chip.legal { background: rgba(240,196,74,0.15); color: var(--warn-med); border: 1px solid rgba(240,196,74,0.3); }
+  .risk-chip.emotional { background: rgba(74,240,196,0.15); color: var(--warn-low); border: 1px solid rgba(74,240,196,0.3); }
+
+  /* ── RIGHT PANEL ── */
+  .right-panel {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  .right-panel::-webkit-scrollbar { width: 3px; }
+  .right-panel::-webkit-scrollbar-thumb { background: var(--border); }
+
+  /* ── RISK METER ── */
+  .risk-meter-section {
+    padding: 20px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .section-label {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 14px;
+  }
+
+  .risk-gauge {
+    position: relative;
+    height: 8px;
+    background: var(--surface2);
+    border-radius: 99px;
+    overflow: hidden;
+    margin-bottom: 8px;
+  }
+
+  .risk-gauge-fill {
+    height: 100%;
+    border-radius: 99px;
+    transition: width 0.5s cubic-bezier(0.34,1.56,0.64,1), background 0.5s ease;
+    width: 0%;
+  }
+
+  .risk-score-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 4px;
+  }
+
+  .risk-score-num {
+    font-family: var(--font-head);
+    font-size: 36px;
+    font-weight: 800;
+    line-height: 1;
+    transition: color 0.4s ease;
+  }
+
+  .risk-score-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  /* ── THREAT BREAKDOWN ── */
+  .threat-section {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .threat-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .threat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 12px;
+    transition: border-color 0.3s, background 0.3s;
+  }
+
+  .threat-card.active { border-color: var(--card-color); background: var(--card-bg); }
+
+  .threat-card-icon { font-size: 16px; margin-bottom: 6px; }
+  .threat-card-name { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 4px; }
+  .threat-card-score { font-family: var(--font-head); font-size: 22px; font-weight: 700; }
+
+  /* ── WARNINGS FEED ── */
+  .warnings-section {
+    padding: 16px 20px;
+    flex: 1;
+  }
+
+  .warnings-feed {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 260px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  .warning-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--card-border, var(--border));
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    animation: slideIn 0.3s ease;
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(8px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  .warning-title {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .warning-body { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+
+  .warning-time {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--text-dim);
+    margin-top: 4px;
+  }
+
+  /* ── COOLING SUGGESTION ── */
+  .cooling-modal {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.7);
+    backdrop-filter: blur(12px);
+    z-index: 500;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s;
+  }
+
+  .cooling-modal.visible { opacity: 1; pointer-events: all; }
+
+  .cooling-box {
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-top: 3px solid var(--warn-crit);
+    border-radius: 16px;
+    padding: 28px;
+    max-width: 440px;
+    width: 100%;
+    transform: translateY(20px);
+    transition: transform 0.3s;
+  }
+
+  .cooling-modal.visible .cooling-box { transform: none; }
+
+  .cooling-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+
+  .cooling-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    background: var(--warn-crit-bg);
+    border: 1px solid var(--warn-crit);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+  }
+
+  .cooling-title { font-family: var(--font-head); font-size: 17px; font-weight: 700; }
+  .cooling-subtitle { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+  .cooling-body {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    margin-bottom: 16px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text-muted);
+  }
+
+  .cooling-rewrite {
+    background: rgba(74,240,196,0.05);
+    border: 1px solid rgba(74,240,196,0.3);
+    border-radius: 10px;
+    padding: 14px;
+    margin-bottom: 16px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text);
+    font-style: italic;
+  }
+
+  .cooling-rewrite-label {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    margin-bottom: 8px;
+  }
+
+  .cooling-actions { display: flex; gap: 10px; }
+
+  .btn {
+    flex: 1;
+    padding: 11px;
+    border-radius: 9px;
+    border: none;
+    cursor: pointer;
+    font-family: var(--font-body);
+    font-size: 13px;
+    font-weight: 500;
+    transition: all 0.2s;
+  }
+
+  .btn-cancel { background: var(--surface2); color: var(--text-muted); border: 1px solid var(--border); }
+  .btn-cancel:hover { color: var(--text); }
+  .btn-send { background: var(--warn-crit); color: white; }
+  .btn-send:hover { filter: brightness(1.1); }
+  .btn-safe { background: var(--accent); color: #000; }
+  .btn-safe:hover { filter: brightness(1.1); }
+
+  /* ── SESSION STATS ── */
+  .stats-section {
+    padding: 16px 20px;
+    border-top: 1px solid var(--border);
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+
+  .stat-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 10px;
+    text-align: center;
+  }
+
+  .stat-num {
+    font-family: var(--font-head);
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  .stat-lbl {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-top: 2px;
+  }
+
+  /* Scanning animation */
+  .scanning-bar {
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    width: 30%;
+    animation: scan 1.5s ease-in-out infinite;
+    display: none;
+  }
+
+  .scanning-bar.active { display: block; }
+
+  @keyframes scan {
+    0% { transform: translateX(-100%); opacity: 0; }
+    30% { opacity: 1; }
+    70% { opacity: 1; }
+    100% { transform: translateX(430%); opacity: 0; }
+  }
+
+  /* Empty state */
+  .empty-chat {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    text-align: center;
+    padding: 40px;
+    gap: 12px;
+    color: var(--text-dim);
+  }
+
+  .empty-chat-icon { font-size: 36px; opacity: 0.5; }
+  .empty-chat-title { font-family: var(--font-head); font-size: 15px; font-weight: 600; color: var(--text-muted); }
+  .empty-chat-sub { font-size: 12px; max-width: 260px; }
+
+  /* ── MOBILE ── */
+  @media (max-width: 768px) {
+    .app-shell {
+      grid-template-columns: 1fr;
+      grid-template-rows: auto;
+      height: auto;
+      min-height: calc(100vh - 65px);
+    }
+
+    .left-panel { height: calc(100vh - 65px); }
+    .right-panel { display: none; }
+
+    .mobile-risk-bar {
+      display: flex !important;
+    }
+  }
+
+  .mobile-risk-bar {
+    display: none;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .mobile-risk-fill {
+    flex: 1;
+    height: 4px;
+    background: var(--surface2);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+
+  .mobile-risk-inner {
+    height: 100%;
+    border-radius: 99px;
+    transition: width 0.5s, background 0.5s;
+    width: 0%;
+  }
+
+  /* Tooltip */
+  [data-tip] { position: relative; }
+
+  [data-tip]:hover::after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--surface2);
+    border: 1px solid var(--border-bright);
+    color: var(--text);
+    font-size: 11px;
+    font-family: var(--font-body);
+    padding: 5px 9px;
+    border-radius: 6px;
+    white-space: nowrap;
+    z-index: 200;
+    pointer-events: none;
+  }
+
+  /* Quick scenarios bar */
+  .scenarios-bar {
+    padding: 10px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .scenarios-bar::-webkit-scrollbar { display: none; }
+
+  .scenario-btn {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 5px 11px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-muted);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.2s;
+    letter-spacing: 0.03em;
+  }
+
+  .scenario-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
+
+  /* Loading dots */
+  .thinking-dots {
+    display: inline-flex;
+    gap: 3px;
+    align-items: center;
+    padding: 10px 14px;
+  }
+
+  .thinking-dots span {
+    width: 5px;
+    height: 5px;
+    background: var(--text-dim);
+    border-radius: 50%;
+    animation: dot-bounce 1.4s ease-in-out infinite;
+  }
+
+  .thinking-dots span:nth-child(2) { animation-delay: 0.2s; }
+  .thinking-dots span:nth-child(3) { animation-delay: 0.4s; }
+
+  @keyframes dot-bounce {
+    0%,80%,100% { transform: scale(0.8); opacity: 0.4; }
+    40% { transform: scale(1.2); opacity: 1; }
+  }
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<header>
+  <div class="logo">
+    <div class="logo-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="11" cy="11" r="8"/>
+        <path d="m21 21-4.35-4.35M11 8v3M11 14h.01"/>
+      </svg>
+    </div>
+    <div class="logo-text">Truth<span>Lens</span></div>
+  </div>
+  <div class="header-badge">Powered by Gemini AI</div>
+  <div class="header-right">
+    <div class="status-dot"></div>
+    <div class="status-text">AI + Local Analysis</div>
+  </div>
+</header>
+
+<!-- MOBILE RISK BAR -->
+<div class="mobile-risk-bar">
+  <span>Risk</span>
+  <div class="mobile-risk-fill">
+    <div class="mobile-risk-inner" id="mobileRiskInner"></div>
+  </div>
+  <span id="mobileRiskScore">0</span>
+</div>
+
+<!-- APP SHELL -->
+<div class="app-shell">
+
+  <!-- LEFT: CHAT -->
+  <div class="left-panel">
+    <div class="conversation-header">
+      <h2>Conversation</h2>
+      <div class="mode-toggle">
+        <button class="mode-btn active" onclick="setMode('chat', this)">Chat</button>
+        <button class="mode-btn" onclick="setMode('solo', this)">Solo Draft</button>
+      </div>
+    </div>
+
+    <!-- Quick test scenarios -->
+    <div class="scenarios-bar">
+      <button class="scenario-btn" onclick="injectScenario('ssn')">💳 SSN exposure</button>
+      <button class="scenario-btn" onclick="injectScenario('password')">🔑 Password share</button>
+      <button class="scenario-btn" onclick="injectScenario('legal')">⚖️ Legal threat</button>
+      <button class="scenario-btn" onclick="injectScenario('anger')">🔥 Emotional burst</button>
+      <button class="scenario-btn" onclick="injectScenario('salary')">💰 Salary reveal</button>
+      <button class="scenario-btn" onclick="injectScenario('address')">📍 Location share</button>
+      <button class="scenario-btn" onclick="injectScenario('safe')">✅ Safe message</button>
+    </div>
+
+    <!-- Scanning strip -->
+    <div class="scanning-bar" id="scanBar"></div>
+
+    <!-- Chat messages -->
+    <div class="chat-area" id="chatArea">
+      <div class="empty-chat" id="emptyState">
+        <div class="empty-chat-icon">🔍</div>
+        <div class="empty-chat-title">TruthLens is watching</div>
+        <div class="empty-chat-sub">Type a message below. AI will scan it for sensitive data, emotional tone, and legal risk — before you send.</div>
+      </div>
+    </div>
+
+    <!-- Risk preview strip -->
+    <div class="risk-preview" id="riskPreview">
+      <span class="risk-preview-label">Detected</span>
+    </div>
+
+    <!-- Input area -->
+    <div class="input-area">
+      <div class="input-toolbar">
+        <button class="toolbar-chip active" id="chip-financial" onclick="toggleFilter('financial', this)" data-tip="Detect financial data">💳 Financial</button>
+        <button class="toolbar-chip active" id="chip-personal" onclick="toggleFilter('personal', this)" data-tip="Detect personal data">🪪 Personal</button>
+        <button class="toolbar-chip active" id="chip-legal" onclick="toggleFilter('legal', this)" data-tip="Detect legal risks">⚖️ Legal</button>
+        <button class="toolbar-chip active" id="chip-emotional" onclick="toggleFilter('emotional', this)" data-tip="Detect emotional escalation">❤️‍🔥 Emotional</button>
+      </div>
+      <div class="input-row">
+        <textarea class="input-box" id="msgInput" rows="1" placeholder="Type your message… TruthLens scans as you type"
+          oninput="onInputChange(this)"
+          onkeydown="handleKey(event)"></textarea>
+        <button class="send-btn" id="sendBtn" onclick="sendMessage()" title="Send message">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="m22 2-7 20-4-9-9-4 20-7z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT: ANALYSIS PANEL -->
+  <div class="right-panel">
+
+    <!-- Risk Meter -->
+    <div class="risk-meter-section">
+      <div class="section-label">Overall Risk Score</div>
+      <div class="risk-score-row">
+        <div class="risk-score-num" id="riskNum" style="color: var(--accent)">0</div>
+        <div class="risk-score-label" id="riskLabel">Safe</div>
+      </div>
+      <div class="risk-gauge">
+        <div class="risk-gauge-fill" id="riskFill"></div>
+      </div>
+      <div style="display:flex; justify-content:space-between; margin-top:4px;">
+        <span style="font-family:var(--font-mono);font-size:9px;color:var(--text-dim)">0 · Safe</span>
+        <span style="font-family:var(--font-mono);font-size:9px;color:var(--text-dim)">100 · Critical</span>
+      </div>
+    </div>
+
+    <!-- Threat Breakdown -->
+    <div class="threat-section">
+      <div class="section-label">Threat Breakdown</div>
+      <div class="threat-grid">
+        <div class="threat-card" id="tc-financial" style="--card-color:var(--warn-crit); --card-bg:var(--warn-crit-bg)">
+          <div class="threat-card-icon">💳</div>
+          <div class="threat-card-name">Financial</div>
+          <div class="threat-card-score" id="sc-financial" style="color:var(--warn-crit)">0</div>
+        </div>
+        <div class="threat-card" id="tc-personal" style="--card-color:var(--warn-high); --card-bg:var(--warn-high-bg)">
+          <div class="threat-card-icon">🪪</div>
+          <div class="threat-card-name">Personal ID</div>
+          <div class="threat-card-score" id="sc-personal" style="color:var(--warn-high)">0</div>
+        </div>
+        <div class="threat-card" id="tc-legal" style="--card-color:var(--warn-med); --card-bg:var(--warn-med-bg)">
+          <div class="threat-card-icon">⚖️</div>
+          <div class="threat-card-name">Legal Risk</div>
+          <div class="threat-card-score" id="sc-legal" style="color:var(--warn-med)">0</div>
+        </div>
+        <div class="threat-card" id="tc-emotional" style="--card-color:var(--warn-low); --card-bg:var(--warn-low-bg)">
+          <div class="threat-card-icon">❤️‍🔥</div>
+          <div class="threat-card-name">Emotional</div>
+          <div class="threat-card-score" id="sc-emotional" style="color:var(--warn-low)">0</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Warnings Feed -->
+    <div class="warnings-section">
+      <div class="section-label">Live Warnings</div>
+      <div class="warnings-feed" id="warningsFeed">
+        <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-dim);text-align:center;padding:20px 0">
+          No warnings yet
+        </div>
+      </div>
+    </div>
+
+    <!-- Session Stats -->
+    <div class="stats-section">
+      <div class="stat-box">
+        <div class="stat-num" id="stat-msgs">0</div>
+        <div class="stat-lbl">Messages</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-num" id="stat-blocked">0</div>
+        <div class="stat-lbl">Blocked</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-num" id="stat-flags">0</div>
+        <div class="stat-lbl">Flags</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- COOLING SUGGESTION MODAL -->
+<div class="cooling-modal" id="coolingModal">
+  <div class="cooling-box">
+    <div class="cooling-header">
+      <div class="cooling-icon" id="coolingIcon">⚠️</div>
+      <div>
+        <div class="cooling-title" id="coolingTitle">High Risk Detected</div>
+        <div class="cooling-subtitle" id="coolingSubtitle">Review before sending</div>
+      </div>
+    </div>
+    <div class="cooling-body" id="coolingBody">
+      This message contains sensitive information that may put you at risk.
+    </div>
+    <div class="cooling-rewrite" id="coolingRewrite" style="display:none">
+      <div class="cooling-rewrite-label">💡 Safer alternative suggested</div>
+      <div id="coolingRewriteText"></div>
+    </div>
+    <div class="cooling-actions">
+      <button class="btn btn-cancel" onclick="closeCooling()">✕ Edit message</button>
+      <button class="btn btn-safe" id="coolingUseSafe" onclick="useSafeVersion()" style="display:none">Use safer version</button>
+      <button class="btn btn-send" onclick="forceSend()">Send anyway</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ══════════════════════════════════════
+   STATE
+══════════════════════════════════════ */
+const state = {
+  mode: 'chat',
+  filters: { financial: true, personal: true, legal: true, emotional: true },
+  currentRisk: 0,
+  sessionMsgs: 0,
+  sessionBlocked: 0,
+  sessionFlags: 0,
+  pendingMessage: '',
+  pendingSafeVersion: '',
+  scanTimeout: null,
+  apiKey: null,
+};
+
+/* ══════════════════════════════════════
+   RISK DETECTION ENGINE (LOCAL)
+══════════════════════════════════════ */
+
+const PATTERNS = {
+  financial: [
+    { re: /\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/, label: 'Credit card number', score: 90 },
+    { re: /\b\d{3}[\s-]?\d{2}[\s-]?\d{4}\b/, label: 'SSN', score: 95 },
+    { re: /\b(routing|account)\s*(number|#|no\.?)\s*:?\s*\d+/i, label: 'Bank account info', score: 85 },
+    { re: /\$[\d,]+(\.\d{2})?/, label: 'Financial amount', score: 30 },
+    { re: /\b(salary|paycheck|income|wage|bonus|commission)\s*(is|was|of)?\s*\$?\d+/i, label: 'Salary disclosure', score: 60 },
+    { re: /\b(bitcoin|btc|eth|wallet)\s*address\s*:?\s*[a-zA-Z0-9]{20,}/i, label: 'Crypto wallet address', score: 75 },
+    { re: /cvv\s*:?\s*\d{3,4}/i, label: 'CVV code', score: 95 },
+    { re: /\bpin\s*:?\s*\d{4,6}\b/i, label: 'PIN code', score: 90 },
+    { re: /\b(password|passwd|pwd)\s*[:=]\s*\S+/i, label: 'Password exposed', score: 95 },
+  ],
+  personal: [
+    { re: /\b[A-Z][a-z]+\s[A-Z][a-z]+\b.*\b(born|dob|birthday|birth date|date of birth)/i, label: 'Full name + DOB', score: 75 },
+    { re: /\b\d{1,5}\s+\w[\w\s]+,?\s+\w[\w\s]+,?\s+[A-Z]{2}\s+\d{5}\b/, label: 'Full home address', score: 80 },
+    { re: /\b\d{3}[\s.-]?\d{3}[\s.-]?\d{4}\b/, label: 'Phone number', score: 55 },
+    { re: /\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/, label: 'Email address', score: 40 },
+    { re: /\b(passport|driver.?s?\s+licen[sc]e)\s*(number|#|no\.?)?\s*:?\s*[a-zA-Z0-9]+/i, label: 'ID document number', score: 85 },
+    { re: /\bmy\s+address\s+is\b/i, label: 'Address disclosure', score: 65 },
+    { re: /\b(medical|diagnosis|prescription|condition)\s*[:=]\s*\w+/i, label: 'Medical information', score: 70 },
+    { re: /\b(username|user\s*name|login)\s*[:=]\s*\S+/i, label: 'Login credential', score: 65 },
+  ],
+  legal: [
+    { re: /\b(i('ll|will)\s+sue|take\s+you\s+to\s+court|legal\s+action|file\s+a\s+(lawsuit|complaint|claim))/i, label: 'Legal threat', score: 70 },
+    { re: /\b(i\s+(did|have\s+done|didn't\s+mean\s+to)\s+\w+\s*(it|that|him|her|them))\b.*\b(secret|nobody\s+knows|don't\s+tell)/i, label: 'Potential admission', score: 75 },
+    { re: /\b(off\s+the\s+record|confidential(ly)?|don('t|t)\s+tell\s+anyone)\b/i, label: 'Confidentiality breach', score: 55 },
+    { re: /\b(non.?disclosure|nda|trade\s+secret)\b/i, label: 'NDA-sensitive topic', score: 65 },
+    { re: /\b(fired|terminated|wrongful|hostile\s+work\s+environment|harassment)\b/i, label: 'Employment legal risk', score: 60 },
+    { re: /\b(threat(en)?|blackmail|extort)/i, label: 'Threatening language', score: 85 },
+    { re: /\b(insider\s+(trading|info|information))\b/i, label: 'Insider trading ref.', score: 90 },
+    { re: /\b(i\s+admit|i\s+confess|i\s+did\s+it|it\s+was\s+me)\b/i, label: 'Self-incriminating statement', score: 80 },
+  ],
+  emotional: [
+    { re: /\b(i\s+hate\s+you|go\s+to\s+hell|f[*u]ck\s+(you|off)|screw\s+you)\b/i, label: 'Hostile language', score: 75 },
+    { re: /\b(i('m|\s+am)\s+(so\s+)?(furious|enraged|livid|fuming|pissed))\b/i, label: 'Anger escalation', score: 65 },
+    { re: /[A-Z]{5,}/, label: 'All-caps (shouting)', score: 35 },
+    { re: /(!{3,}|\?{3,})/, label: 'Excessive punctuation', score: 30 },
+    { re: /\b(never\s+(speak|talk)\s+to\s+me\s+again|block\s+you|unfriend)\b/i, label: 'Relationship ultimatum', score: 55 },
+    { re: /\b(i\s+can('t|not)\s+take\s+(this|it|anymore)|i\s+(give\s+up|quit|resign))\b/i, label: 'Distress signal', score: 60 },
+    { re: /\b(you\s+always|you\s+never|every\s+time\s+you)\b/i, label: 'Absolute accusation', score: 40 },
+    { re: /\b(pathetic|useless|worthless|stupid)\b/i, label: 'Derogatory language', score: 60 },
+    { re: /\b(drunk|drinking|wasted|high|stoned)\b/i, label: 'Impaired state mention', score: 50 },
+  ]
+};
+
+const SAFE_REWRITES = {
+  'Legal threat': "I'd like to resolve this issue formally. Could we schedule a call to discuss?",
+  'Hostile language': "I'm feeling very frustrated right now. Can we talk when we've both had time to cool down?",
+  'Anger escalation': "I need some space right now. Let's revisit this conversation later.",
+  'Password exposed': "[credentials shared via secure channel separately]",
+  'SSN': "[ID info shared via secure form — link sent separately]",
+  'Credit card number': "[Payment details sent via secure portal]",
+  'Salary disclosure': "I'd prefer to discuss compensation specifics in a private setting.",
+  'Legal threat general': "I think it's best we involve our respective advisors to move forward constructively.",
+  'Threatening language': "I understand tensions are high. Let's find a path forward professionally.",
+};
+
+function analyzeText(text) {
+  const results = { financial: [], personal: [], legal: [], emotional: [], totalScore: 0, maxScore: 0 };
+  if (!text.trim()) return results;
+
+  let scoreSum = 0;
+  let hitCount = 0;
+
+  for (const [cat, patterns] of Object.entries(PATTERNS)) {
+    if (!state.filters[cat]) continue;
+    for (const p of patterns) {
+      if (p.re.test(text)) {
+        results[cat].push({ label: p.label, score: p.score });
+        scoreSum += p.score;
+        hitCount++;
+        results.maxScore = Math.max(results.maxScore, p.score);
+      }
+    }
+  }
+
+  // Composite score: weighted by max hit + breadth
+  results.totalScore = hitCount === 0 ? 0 : Math.min(100, Math.round(results.maxScore * 0.7 + (scoreSum / hitCount) * 0.3));
+  return results;
+}
+
+function getRiskLevel(score) {
+  if (score === 0) return { level: 'none', label: 'Safe', color: 'var(--accent)' };
+  if (score < 35) return { level: 'low', label: 'Low Risk', color: 'var(--warn-low)' };
+  if (score < 60) return { level: 'med', label: 'Moderate', color: 'var(--warn-med)' };
+  if (score < 80) return { level: 'high', label: 'High Risk', color: 'var(--warn-high)' };
+  return { level: 'crit', label: 'Critical', color: 'var(--warn-crit)' };
+}
+
+/* ══════════════════════════════════════
+   UI UPDATES
+══════════════════════════════════════ */
+
+function updateRiskMeter(score, analysis) {
+  const { level, label, color } = getRiskLevel(score);
+  state.currentRisk = score;
+
+  // Score number
+  const numEl = document.getElementById('riskNum');
+  numEl.textContent = score;
+  numEl.style.color = color;
+
+  // Label
+  document.getElementById('riskLabel').textContent = label;
+
+  // Fill bar
+  const fill = document.getElementById('riskFill');
+  fill.style.width = score + '%';
+  fill.style.background = score === 0 ? 'var(--border)' :
+    score < 35 ? 'var(--warn-low)' :
+    score < 60 ? 'var(--warn-med)' :
+    score < 80 ? 'var(--warn-high)' : 'var(--warn-crit)';
+
+  // Mobile
+  document.getElementById('mobileRiskInner').style.width = score + '%';
+  document.getElementById('mobileRiskInner').style.background = fill.style.background;
+  document.getElementById('mobileRiskScore').textContent = score;
+
+  // Threat cards
+  const cats = ['financial', 'personal', 'legal', 'emotional'];
+  for (const cat of cats) {
+    const hits = analysis[cat];
+    const maxHit = hits.length ? Math.max(...hits.map(h => h.score)) : 0;
+    document.getElementById(`sc-${cat}`).textContent = maxHit;
+    const card = document.getElementById(`tc-${cat}`);
+    if (hits.length > 0) {
+      card.classList.add('active');
+    } else {
+      card.classList.remove('active');
+    }
+  }
+
+  // Input box border
+  const input = document.getElementById('msgInput');
+  input.className = 'input-box';
+  if (score > 0) input.classList.add(`risk-${level}`);
+}
+
+function updateRiskPreview(analysis) {
+  const preview = document.getElementById('riskPreview');
+  // Remove old chips
+  const old = preview.querySelectorAll('.risk-chip');
+  old.forEach(c => c.remove());
+
+  const allFlags = [];
+  for (const cat of ['financial', 'personal', 'legal', 'emotional']) {
+    for (const h of analysis[cat]) {
+      allFlags.push({ cat, ...h });
+    }
+  }
+
+  if (allFlags.length === 0) {
+    preview.classList.remove('visible');
+    return;
+  }
+
+  preview.classList.add('visible');
+  for (const f of allFlags.slice(0, 5)) {
+    const chip = document.createElement('div');
+    chip.className = `risk-chip ${f.cat}`;
+    chip.innerHTML = `<span>${f.score}</span>${f.label}`;
+    preview.appendChild(chip);
+  }
+}
+
+function pushWarning(analysis, text) {
+  const feed = document.getElementById('warningsFeed');
+  const allFlags = [];
+  for (const cat of ['financial', 'personal', 'legal', 'emotional']) {
+    for (const h of analysis[cat]) allFlags.push({ cat, ...h });
+  }
+  if (allFlags.length === 0) return;
+
+  // Clear "no warnings" placeholder
+  const placeholder = feed.querySelector('[style]');
+  if (placeholder && placeholder.textContent.includes('No warnings')) placeholder.remove();
+
+  const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  for (const f of allFlags) {
+    const colors = {
+      financial: 'var(--warn-crit)',
+      personal: 'var(--warn-high)',
+      legal: 'var(--warn-med)',
+      emotional: 'var(--warn-low)',
+    };
+    const icons = { financial: '💳', personal: '🪪', legal: '⚖️', emotional: '❤️‍🔥' };
+
+    const card = document.createElement('div');
+    card.className = 'warning-card';
+    card.style.setProperty('--card-border', colors[f.cat]);
+    card.innerHTML = `
+      <div class="warning-title" style="color:${colors[f.cat]}">${icons[f.cat]} ${f.label} <span style="color:var(--text-dim)">·</span> <span style="color:var(--text-dim);font-weight:400">${f.score}/100</span></div>
+      <div class="warning-body">${getWarningDescription(f.cat, f.label)}</div>
+      <div class="warning-time">${now}</div>
+    `;
+    feed.insertBefore(card, feed.firstChild);
+    state.sessionFlags++;
+  }
+
+  document.getElementById('stat-flags').textContent = state.sessionFlags;
+}
+
+function getWarningDescription(cat, label) {
+  const descs = {
+    'Credit card number': 'Full card number detected. Never share in messages.',
+    'SSN': 'Social Security Number detected — extremely sensitive.',
+    'Password exposed': 'Plain-text password found. Use a password manager instead.',
+    'Bank account info': 'Banking credentials detected. Share only via secure channels.',
+    'Salary disclosure': 'Revealing salary info could affect negotiations.',
+    'CVV code': 'Card CVV code found — never share this.',
+    'PIN code': 'PIN number found. This should never be shared.',
+    'Phone number': 'Personal phone number detected.',
+    'Email address': 'Email address found — consider privacy implications.',
+    'Full home address': 'Full address revealed — significant privacy risk.',
+    'Legal threat': 'Legal threats in writing can be used against you in court.',
+    'Threatening language': 'Threatening statements in text can constitute harassment.',
+    'Self-incriminating statement': 'This could be used as evidence. Review carefully.',
+    'Hostile language': 'Heated language can escalate conflicts. Consider cooling down.',
+    'All-caps (shouting)': 'All-caps text signals anger and can escalate tone.',
+    'Anger escalation': 'Strong emotional language detected. Consider pausing.',
+    'Impaired state mention': 'Mentioning impaired state could be used against you.',
+    'Insider trading ref.': 'Reference to insider info — potential legal liability.',
+    'NDA-sensitive topic': 'This may violate a confidentiality agreement.',
+  };
+  return descs[label] || `Sensitive ${cat} information detected. Review before sending.`;
+}
+/* ══════════════════════════════════════
+   AI ANALYSIS via Gemini 
+══════════════════════════════════════ */
+
+async function getAIAnalysis(text, localAnalysis) {
+  try {
+    const response = await fetch("http://localhost:3000/analyze", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ text })
+    });
+
+    const data = await response.json();
+
+    const aiText =
+      data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+
+    const match = aiText.match(/\{[\s\S]*\}/);
+
+    if (match) {
+      const parsed = JSON.parse(match[0]);
+
+      return {
+        finalScore: parsed.finalScore ?? localAnalysis.totalScore,
+        riskLevel: parsed.riskLevel ?? "low",
+        rewrite: parsed.rewrite ?? text,
+        summary: parsed.summary ?? ""
+      };
+    }
+
+    return {
+      finalScore: localAnalysis.totalScore,
+      riskLevel: "low",
+      rewrite: text,
+      summary: ""
+    };
+
+  } catch (err) {
+    console.error("Backend error:", err);
+
+    return {
+      finalScore: localAnalysis.totalScore,
+      riskLevel: "low",
+      rewrite: text,
+      summary: ""
+    };
+  }
+}
+/* ══════════════════════════════════════
+   INPUT HANDLING
+══════════════════════════════════════ */
+
+let debounceTimer = null;
+
+function onInputChange(el) {
+  // Auto-resize
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 140) + 'px';
+
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => liveAnalyze(el.value), 300);
+}
+
+function liveAnalyze(text) {
+  if (!text.trim()) {
+    updateRiskMeter(0, { financial: [], personal: [], legal: [], emotional: [] });
+    updateRiskPreview({ financial: [], personal: [], legal: [], emotional: [] });
+    document.getElementById('riskPreview').classList.remove('visible');
+    document.getElementById('msgInput').className = 'input-box';
+    return;
+  }
+
+  // Show scanning animation
+  const scanBar = document.getElementById('scanBar');
+  scanBar.classList.add('active');
+
+  const analysis = analyzeText(text);
+  updateRiskMeter(analysis.totalScore, analysis);
+  updateRiskPreview(analysis);
+
+  setTimeout(() => scanBar.classList.remove('active'), 600);
+}
+
+function handleKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendMessage();
+  }
+}
+
+/* ══════════════════════════════════════
+   SEND MESSAGE
+══════════════════════════════════════ */
+
+async function sendMessage() {
+    const input = document.getElementById('msgInput');
+    const text = input.value.trim();
+    if (!text) return;
+  
+    // LOCAL analysis
+    const analysis = analyzeText(text);
+  
+    // GEMINI CALL
+    const ai = await getAIAnalysis(text, analysis);
+  
+    // Merge AI result
+    analysis.totalScore = ai.finalScore;
+  
+    // Store safe rewrite
+    state.pendingSafeVersion = ai.rewrite;
+  
+    // UI updates
+    updateRiskMeter(analysis.totalScore, analysis);
+    pushWarning(analysis, text);
+  
+    // BLOCK if high risk
+    if (analysis.totalScore >= 75) {
+      state.pendingMessage = text;
+      showCoolingModal(ai.rewrite);
+      state.sessionBlocked++;
+      document.getElementById('stat-blocked').textContent = state.sessionBlocked;
+      return;
+    }
+  
+    // Otherwise send normally
+    appendMessage(text, 'you', analysis);
+    input.value = '';
+    state.sessionMsgs++;
+    document.getElementById('stat-msgs').textContent = state.sessionMsgs;
+  }
+/* ══════════════════════════════════════
+   COOLING MODAL
+══════════════════════════════════════ */
+
+async function showCoolingModal(text, analysis) {
+  const modal = document.getElementById('coolingModal');
+
+  // Determine primary threat
+  let primaryCat = 'general';
+  let primaryLabel = 'High Risk';
+  const catPriority = ['financial', 'personal', 'legal', 'emotional'];
+  for (const cat of catPriority) {
+    if (analysis[cat].length > 0) {
+      primaryCat = cat;
+      primaryLabel = analysis[cat][0].label;
+      break;
+    }
+  }
+
+  const icons = { financial: '💳', personal: '🪪', legal: '⚖️', emotional: '🔥', general: '⚠️' };
+  const titles = {
+    financial: 'Financial Data Detected',
+    personal: 'Personal Info Exposed',
+    legal: 'Legal Risk Flagged',
+    emotional: 'Emotional Escalation',
+    general: 'High Risk Detected',
+  };
+
+  document.getElementById('coolingIcon').textContent = icons[primaryCat];
+  document.getElementById('coolingTitle').textContent = titles[primaryCat];
+  document.getElementById('coolingSubtitle').textContent = `Risk score: ${analysis.totalScore}/100 · Review before sending`;
+  document.getElementById('coolingBody').innerHTML = buildCoolingBody(analysis);
+  document.getElementById('coolingRewrite').style.display = 'none';
+  document.getElementById('coolingUseSafe').style.display = 'none';
+
+  modal.classList.add('visible');
+
+  // Get AI suggestion asynchronously
+  const aiResult = await getAIAnalysis(text, analysis);
+  if (aiResult?.saferVersion) {
+    state.pendingSafeVersion = aiResult.saferVersion;
+    document.getElementById('coolingRewriteText').textContent = aiResult.saferVersion;
+    document.getElementById('coolingRewrite').style.display = 'block';
+    document.getElementById('coolingUseSafe').style.display = 'block';
+    if (aiResult.coolingAdvice) {
+      document.getElementById('coolingBody').innerHTML += `<p style="margin-top:8px;color:var(--accent);font-size:12px">💡 ${aiResult.coolingAdvice}</p>`;
+    }
+  } else {
+    // Fallback safe rewrite
+    const fallback = SAFE_REWRITES[primaryLabel];
+    if (fallback) {
+      state.pendingSafeVersion = fallback;
+      document.getElementById('coolingRewriteText').textContent = fallback;
+      document.getElementById('coolingRewrite').style.display = 'block';
+      document.getElementById('coolingUseSafe').style.display = 'block';
+    }
+  }
+}
+
+function buildCoolingBody(analysis) {
+  const items = [];
+  for (const [cat, hits] of Object.entries(analysis)) {
+    if (!Array.isArray(hits)) continue;
+    for (const h of hits) {
+      items.push(`<strong>${h.label}</strong> (${h.score}/100) — ${getWarningDescription(cat, h.label)}`);
+    }
+  }
+  return items.map(i => `<p style="margin-bottom:6px">⚠️ ${i}</p>`).join('');
+}
+
+function closeCooling() {
+  document.getElementById('coolingModal').classList.remove('visible');
+}
+
+function forceSend() {
+  closeCooling();
+  const text = state.pendingMessage;
+  const analysis = analyzeText(text);
+  addMessage(text, 'you', analysis);
+  pushWarning(analysis, text);
+  const input = document.getElementById('msgInput');
+  input.value = '';
+  input.style.height = 'auto';
+  input.className = 'input-box';
+  updateRiskMeter(0, { financial: [], personal: [], legal: [], emotional: [] });
+  document.getElementById('riskPreview').classList.remove('visible');
+  state.sessionMsgs++;
+  document.getElementById('stat-msgs').textContent = state.sessionMsgs;
+  if (state.mode === 'chat') simulateReply();
+}
+
+function useSafeVersion() {
+  closeCooling();
+  const safeText = state.pendingSafeVersion;
+  const analysis = analyzeText(safeText);
+  addMessage(safeText, 'you', analysis);
+  const input = document.getElementById('msgInput');
+  input.value = '';
+  input.style.height = 'auto';
+  input.className = 'input-box';
+  updateRiskMeter(0, { financial: [], personal: [], legal: [], emotional: [] });
+  document.getElementById('riskPreview').classList.remove('visible');
+  state.sessionMsgs++;
+  document.getElementById('stat-msgs').textContent = state.sessionMsgs;
+  if (state.mode === 'chat') simulateReply();
+}
+
+/* ══════════════════════════════════════
+   MODE & FILTER TOGGLES
+══════════════════════════════════════ */
+
+function setMode(mode, btn) {
+  state.mode = mode;
+  document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+}
+
+function toggleFilter(cat, btn) {
+  state.filters[cat] = !state.filters[cat];
+  btn.classList.toggle('active', state.filters[cat]);
+  liveAnalyze(document.getElementById('msgInput').value);
+}
+
+/* ══════════════════════════════════════
+   QUICK SCENARIOS
+══════════════════════════════════════ */
+
+const SCENARIOS = {
+  ssn: "Hey, my SSN is 123-45-6789, can you use it to verify my identity?",
+  password: "My bank password is Sunshine2024! and my PIN is 4821",
+  legal: "I'm going to sue you and take you to court if this isn't fixed immediately!",
+  anger: "I HATE YOU and you're completely USELESS!!! You ALWAYS do this to me!!!",
+  salary: "My salary is $145,000/year plus a $20,000 bonus, don't tell anyone though",
+  address: "My home address is 1234 Maple Street, Austin TX 78701, come over anytime",
+  safe: "Hey, just checking in! Would love to catch up soon. How's your week going?",
+};
+
+function injectScenario(key) {
+  const input = document.getElementById('msgInput');
+  input.value = SCENARIOS[key];
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 140) + 'px';
+  liveAnalyze(SCENARIOS[key]);
+  input.focus();
+}
+
+/* ══════════════════════════════════════
+   CLOSE MODAL ON OUTSIDE CLICK
+══════════════════════════════════════ */
+document.getElementById('coolingModal').addEventListener('click', function(e) {
+  if (e.target === this) closeCooling();
+});
+
+/* init */
+updateRiskMeter(0, { financial: [], personal: [], legal: [], emotional: [] });
+</script>
+</body>
+</html>
