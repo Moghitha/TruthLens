@@ -1334,7 +1334,7 @@ function getWarningDescription(cat, label) {
 
 async function getAIAnalysis(text, localAnalysis) {
   try {
-    const response = await fetch("http://localhost:3000/analyze", {
+    const response = await fetch("https://truthlens-backend-kqs6.onrender.com", {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
